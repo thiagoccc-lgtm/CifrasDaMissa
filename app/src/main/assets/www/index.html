@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Cifras da Missa</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ===================== TELA PRINCIPAL ===================== -->
+<div id="main" class="screen active">
+  <header class="topbar">
+    <h1>🎸 Cifras da Missa</h1>
+    <nav class="tabs">
+      <button class="tab active" data-tab="missas">Missas</button>
+      <button class="tab" data-tab="canticos">Cânticos</button>
+    </nav>
+  </header>
+
+  <!-- MISSAS -->
+  <section id="tab-missas" class="tabpane active">
+    <div class="toolbar">
+      <button class="btn primary" id="btnNovaMissa">＋ Nova missa</button>
+    </div>
+    <div id="listaMissas" class="cards"></div>
+  </section>
+
+  <!-- CÂNTICOS -->
+  <section id="tab-canticos" class="tabpane">
+    <div class="toolbar">
+      <input type="search" id="busca" placeholder="Buscar cântico…">
+      <button class="btn primary" id="btnImportar">＋ Importar PDFs</button>
+      <button class="btn" id="btnCategorias" title="Editar momentos">⚙ Momentos</button>
+      <input type="file" id="fileInput" accept="application/pdf,.pdf" multiple hidden>
+    </div>
+    <div id="chips" class="chips"></div>
+    <div id="listaCanticos" class="list"></div>
+  </section>
+</div>
+
+<!-- ===================== EDITOR DE MISSA ===================== -->
+<div id="editor" class="screen">
+  <header class="topbar">
+    <button class="btn ghost" id="edVoltar">‹ Voltar</button>
+    <div class="ed-fields">
+      <input type="text" id="edNome" placeholder="Nome da missa (ex.: 2º Domingo do Advento)">
+      <input type="date" id="edData">
+    </div>
+    <button class="btn primary big" id="edTocar">▶ Tocar</button>
+  </header>
+  <div class="ed-body">
+    <div id="edMomentos"></div>
+    <div class="ed-footer">
+      <button class="btn" id="edAddMomento">＋ Adicionar outro momento</button>
+      <button class="btn" id="edDuplicar">⧉ Duplicar missa</button>
+      <button class="btn danger" id="edExcluir">🗑 Excluir missa</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== MODO TOCAR ===================== -->
+<div id="player" class="screen">
+  <div class="pl-top">
+    <button class="pl-btn" id="plSair">✕</button>
+    <div class="pl-title">
+      <span id="plMomento" class="pl-moment"></span>
+      <span id="plNome"></span>
+    </div>
+    <span id="plPos" class="pl-pos"></span>
+    <button class="pl-btn" id="plMenos">A−</button>
+    <button class="pl-btn" id="plMais">A+</button>
+    <button class="pl-btn" id="plNoite" title="Modo noturno">🌙</button>
+    <button class="pl-btn" id="plLista">☰</button>
+  </div>
+  <div id="plScroll" class="pl-scroll"><div id="plPages" class="pl-pages"></div></div>
+  <div class="pl-bottom">
+    <button class="pl-nav" id="plAnt">‹ <span id="plAntNome"></span></button>
+    <button class="pl-nav next" id="plProx"><span id="plProxNome"></span> ›</button>
+  </div>
+  <div id="plDrawer" class="pl-drawer"></div>
+</div>
+
+<!-- ===================== MODAIS ===================== -->
+<div id="modal" class="modal-bg">
+  <div class="modal">
+    <h2 id="mTitulo"></h2>
+    <div id="mCorpo"></div>
+    <div class="modal-actions" id="mAcoes"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script src="lib/pdf.min.js"></script>
+<script src="db.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

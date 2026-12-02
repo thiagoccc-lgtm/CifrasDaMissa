@@ -1,0 +1,532 @@
+// ================= Cifras da Missa =================
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
+
+const DEFAULT_CATS = ['Entrada', 'Ato Penitencial', 'Glória', 'Salmo', 'Aclamação', 'Ofertório',
+  'Santo', 'Cordeiro', 'Comunhão', 'Ação de Graças', 'Final', 'Mariano', 'Outros'];
+const DEFAULT_MOMENTS = ['Entrada', 'Ato Penitencial', 'Glória', 'Salmo', 'Aclamação', 'Ofertório',
+  'Santo', 'Cordeiro', 'Comunhão', 'Ação de Graças', 'Final'];
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const Bridge = window.AndroidBridge || null;   // existe só dentro do app Android
+
+const state = {
+  songs: [], masses: [], cats: [],
+  filterCat: null, search: '',
+  mass: null,           // missa aberta no editor
+  play: null,           // {seq:[{songId,moment}], i, from}
+  zoom: 1, night: false,
+};
+
+// ---------------- utilidades ----------------
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 2600);
+}
+function song(id) { return state.songs.find(s => s.id === id); }
+function sortByTitle(a, b) { return a.title.localeCompare(b.title, 'pt-BR', { sensitivity: 'base' }); }
+function norm(s) { return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); }
+function titleFromFile(name) {
+  return name.replace(/\.pdf$/i, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function todayISO() { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); }
+function nextSundayISO() {
+  const d = new Date(); d.setDate(d.getDate() + ((7 - d.getDay()) % 7));
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10);
+}
+function fmtDate(iso) {
+  if (!iso) return 'Sem data';
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' });
+}
+
+// ---------------- modal genérico ----------------
+function modal(title, bodyHTML, actions) {
+  $('#mTitulo').textContent = title;
+  $('#mCorpo').innerHTML = bodyHTML;
+  const box = $('#mAcoes'); box.innerHTML = '';
+  actions.forEach(a => {
+    const b = document.createElement('button');
+    b.className = 'btn ' + (a.cls || ''); b.textContent = a.label;
+    b.onclick = async () => { const keep = a.onClick ? await a.onClick() : false; if (keep !== true) closeModal(); };
+    box.appendChild(b);
+  });
+  $('#modal').classList.add('show');
+}
+function closeModal() { $('#modal').classList.remove('show'); }
+function confirmBox(title, msg, okLabel = 'Excluir') {
+  return new Promise(res => modal(title, `<p>${esc(msg)}</p>`, [
+    { label: 'Cancelar', onClick: () => res(false) },
+    { label: okLabel, cls: 'primary', onClick: () => res(true) },
+  ]));
+}
+function catChecks(selected, name = 'cat') {
+  return `<div class="checks">${state.cats.map(c =>
+    `<label class="check"><input type="checkbox" name="${name}" value="${esc(c)}" ${selected.includes(c) ? 'checked' : ''}>${esc(c)}</label>`
+  ).join('')}</div>`;
+}
+function checkedVals(name) { return [...document.querySelectorAll(`input[name="${name}"]:checked`)].map(i => i.value); }
+
+// ---------------- carregar ----------------
+async function load() {
+  await DB.open();
+  state.songs = (await DB.all('songs')).sort(sortByTitle);
+  state.masses = await DB.all('masses');
+  state.cats = (await DB.get('meta', 'categories')) || DEFAULT_CATS.slice();
+  state.zoom = (await DB.get('meta', 'zoom')) || 1;
+  state.night = !!(await DB.get('meta', 'night'));
+  renderAll();
+}
+function renderAll() { renderMasses(); renderChips(); renderSongs(); }
+
+// ---------------- abas ----------------
+document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === t));
+  document.querySelectorAll('.tabpane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + t.dataset.tab));
+});
+
+// ================= CÂNTICOS =================
+function renderChips() {
+  const counts = {};
+  state.songs.forEach(s => (s.cats.length ? s.cats : ['__none']).forEach(c => counts[c] = (counts[c] || 0) + 1));
+  const chips = [{ k: null, label: 'Todos', n: state.songs.length },
+    ...state.cats.map(c => ({ k: c, label: c, n: counts[c] || 0 }))];
+  if (counts.__none) chips.push({ k: '__none', label: 'Sem momento', n: counts.__none });
+  $('#chips').innerHTML = chips.map(c =>
+    `<button class="chip ${state.filterCat === c.k ? 'on' : ''}" data-k="${esc(c.k ?? '')}">${esc(c.label)}<span class="n">${c.n}</span></button>`).join('');
+  $('#chips').querySelectorAll('.chip').forEach(b => b.onclick = () => {
+    state.filterCat = b.dataset.k || null; renderChips(); renderSongs();
+  });
+}
+function filteredSongs() {
+  const q = norm(state.search);
+  return state.songs.filter(s => {
+    if (state.filterCat === '__none' && s.cats.length) return false;
+    if (state.filterCat && state.filterCat !== '__none' && !s.cats.includes(state.filterCat)) return false;
+    return !q || norm(s.title).includes(q);
+  });
+}
+function renderSongs() {
+  const list = filteredSongs();
+  if (!state.songs.length) {
+    $('#listaCanticos').innerHTML = `<div class="empty">Nenhum cântico ainda.<br>Toque em <b>＋ Importar PDFs</b> e escolha as cifras do seu tablet.<br>Você pode selecionar vários arquivos de uma vez.</div>`;
+    return;
+  }
+  if (!list.length) { $('#listaCanticos').innerHTML = `<div class="empty">Nada encontrado.</div>`; return; }
+  $('#listaCanticos').innerHTML = list.map(s => `
+    <div class="row" data-id="${s.id}">
+      <div class="info">
+        <div class="t">${esc(s.title)}</div>
+        <div class="tags">${s.cats.length ? s.cats.map(c => `<span class="tag">${esc(c)}</span>`).join('') : '<span class="tag none">sem momento</span>'}</div>
+      </div>
+      <button class="icon-btn" data-a="ver" title="Ver">👁</button>
+      <button class="icon-btn" data-a="edit" title="Editar">✎</button>
+    </div>`).join('');
+  $('#listaCanticos').querySelectorAll('.row').forEach(r => {
+    const id = r.dataset.id;
+    r.querySelector('[data-a=ver]').onclick = () => startPlayer([{ songId: id, moment: '' }], 0, 'main');
+    r.querySelector('[data-a=edit]').onclick = () => editSong(id);
+    r.querySelector('.info').onclick = () => editSong(id);
+  });
+}
+$('#busca').oninput = (e) => { state.search = e.target.value; renderSongs(); };
+
+// ----- importar -----
+$('#btnImportar').onclick = () => $('#fileInput').click();
+$('#fileInput').onchange = async (e) => {
+  const files = [...e.target.files].filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
+  e.target.value = '';
+  if (!files.length) return;
+  const preset = state.filterCat && state.filterCat !== '__none' ? [state.filterCat] : [];
+  modal(`Importar ${files.length} cântico${files.length > 1 ? 's' : ''}`,
+    `<p class="hint">Em qual momento da missa ${files.length > 1 ? 'esses cânticos entram' : 'esse cântico entra'}? Pode marcar mais de um — e dá para mudar depois.</p>
+     ${catChecks(preset, 'imp')}
+     <p class="hint">${files.slice(0, 6).map(f => esc(titleFromFile(f.name))).join(' · ')}${files.length > 6 ? ` · e mais ${files.length - 6}` : ''}</p>`,
+    [{ label: 'Cancelar' },
+     { label: 'Importar', cls: 'primary', onClick: async () => {
+        const cats = checkedVals('imp');
+        closeModal(); toast('Importando…');
+        let added = 0, skipped = 0;
+        for (const f of files) {
+          const title = titleFromFile(f.name);
+          if (state.songs.some(s => s.title === title && s.size === f.size)) { skipped++; continue; }
+          const buf = await f.arrayBuffer();
+          const s = { id: uid(), title, cats: cats.slice(), size: f.size, createdAt: Date.now() };
+          await DB.put('pdfs', buf, s.id);
+          await DB.put('songs', s);
+          state.songs.push(s); added++;
+        }
+        state.songs.sort(sortByTitle); renderChips(); renderSongs();
+        toast(`${added} cântico(s) importado(s)` + (skipped ? ` · ${skipped} já existia(m)` : ''));
+      } }]);
+};
+
+// ----- editar cântico -----
+function editSong(id) {
+  const s = song(id);
+  modal('Editar cântico',
+    `<div class="field"><label>Nome</label><input type="text" id="esTitle" value="${esc(s.title)}"></div>
+     <label class="hint">Momentos da missa</label>${catChecks(s.cats, 'es')}`,
+    [{ label: '🗑 Excluir', cls: 'danger', onClick: async () => {
+        const usedIn = state.masses.filter(m => m.moments.some(mo => mo.songs.includes(id)));
+        const ok = await confirmBox('Excluir cântico?', `"${s.title}" será removido do app` +
+          (usedIn.length ? ` e de ${usedIn.length} missa(s).` : '.') + ' O PDF original no seu tablet não é apagado.');
+        if (!ok) return;
+        await DB.del('songs', id); await DB.del('pdfs', id);
+        state.songs = state.songs.filter(x => x.id !== id);
+        for (const m of usedIn) { m.moments.forEach(mo => mo.songs = mo.songs.filter(x => x !== id)); await DB.put('masses', m); }
+        renderAll(); toast('Cântico excluído');
+      } },
+     { label: 'Cancelar' },
+     { label: 'Salvar', cls: 'primary', onClick: async () => {
+        s.title = $('#esTitle').value.trim() || s.title; s.cats = checkedVals('es');
+        await DB.put('songs', s); state.songs.sort(sortByTitle); renderAll();
+      } }]);
+}
+
+// ----- momentos (categorias) -----
+$('#btnCategorias').onclick = () => {
+  let cats = state.cats.map(c => ({ old: c, name: c }));
+  const draw = () => {
+    $('#mCorpo').innerHTML = `<p class="hint">Renomeie, reordene ou crie novos momentos (ex.: "Mariano", "Natal", "Quaresma").</p>` +
+      cats.map((c, i) => `<div class="cat-row">
+        <input type="text" data-i="${i}" value="${esc(c.name)}">
+        <button class="icon-btn" data-up="${i}">↑</button>
+        <button class="icon-btn" data-rm="${i}">✕</button></div>`).join('') +
+      `<button class="btn small" id="catAdd">＋ Novo momento</button>`;
+    $('#mCorpo').querySelectorAll('input').forEach(inp => inp.oninput = () => cats[+inp.dataset.i].name = inp.value);
+    $('#mCorpo').querySelectorAll('[data-up]').forEach(b => b.onclick = () => {
+      const i = +b.dataset.up; if (i > 0) { [cats[i - 1], cats[i]] = [cats[i], cats[i - 1]]; draw(); } });
+    $('#mCorpo').querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { cats.splice(+b.dataset.rm, 1); draw(); });
+    $('#catAdd').onclick = () => { cats.push({ old: null, name: '' }); draw(); $('#mCorpo').querySelector('input:last-of-type'); };
+  };
+  modal('Momentos da missa', '', [
+    { label: 'Cancelar' },
+    { label: 'Salvar', cls: 'primary', onClick: async () => {
+      cats = cats.map(c => ({ ...c, name: c.name.trim() })).filter(c => c.name);
+      const names = [...new Set(cats.map(c => c.name))];
+      const renames = {}; cats.forEach(c => { if (c.old && c.old !== c.name) renames[c.old] = c.name; });
+      for (const s of state.songs) {
+        const nc = [...new Set(s.cats.map(c => renames[c] || c).filter(c => names.includes(c)))];
+        if (nc.join('|') !== s.cats.join('|')) { s.cats = nc; await DB.put('songs', s); }
+      }
+      for (const m of state.masses) {
+        let ch = false; m.moments.forEach(mo => { if (renames[mo.name]) { mo.name = renames[mo.name]; ch = true; } });
+        if (ch) await DB.put('masses', m);
+      }
+      state.cats = names; await DB.put('meta', names, 'categories');
+      if (state.filterCat && !names.includes(state.filterCat)) state.filterCat = null;
+      renderAll();
+    } }]);
+  draw();
+};
+
+// ================= MISSAS =================
+function massCount(m) { return m.moments.reduce((n, mo) => n + mo.songs.length, 0); }
+function renderMasses() {
+  const today = todayISO();
+  const up = state.masses.filter(m => (m.date || '') >= today).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  const past = state.masses.filter(m => (m.date || '') < today).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const all = [...up, ...past];
+  if (!all.length) {
+    $('#listaMissas').innerHTML = `<div class="empty">Nenhuma missa montada.<br>Primeiro importe suas cifras na aba <b>Cânticos</b>,<br>depois toque em <b>＋ Nova missa</b> para montar o repertório.</div>`;
+    return;
+  }
+  $('#listaMissas').innerHTML = all.map(m => `
+    <div class="card ${(m.date || '') < today ? 'past' : ''}" data-id="${m.id}">
+      <div class="d">${esc(fmtDate(m.date))}</div>
+      <div class="t">${esc(m.name || 'Missa')}</div>
+      <div class="s">${massCount(m)} cântico(s)</div>
+      <div class="acts">
+        <button class="btn" data-a="edit">✎ Editar</button>
+        <button class="btn primary" data-a="play">▶ Tocar</button>
+      </div>
+    </div>`).join('');
+  $('#listaMissas').querySelectorAll('.card').forEach(c => {
+    const m = state.masses.find(x => x.id === c.dataset.id);
+    c.querySelector('[data-a=edit]').onclick = () => openEditor(m);
+    c.querySelector('[data-a=play]').onclick = () => playMass(m, 'main');
+  });
+}
+
+$('#btnNovaMissa').onclick = async () => {
+  const m = { id: uid(), name: '', date: nextSundayISO(),
+    moments: DEFAULT_MOMENTS.filter(x => state.cats.includes(x)).map(name => ({ name, songs: [] })), createdAt: Date.now() };
+  if (!m.moments.length) m.moments = state.cats.slice(0, 8).map(name => ({ name, songs: [] }));
+  state.masses.push(m); await DB.put('masses', m);
+  openEditor(m); setTimeout(() => $('#edNome').focus(), 50);
+};
+
+function show(screen) { document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === screen)); }
+
+function openEditor(m) {
+  state.mass = m;
+  $('#edNome').value = m.name || ''; $('#edData').value = m.date || '';
+  renderEditor(); show('editor');
+}
+async function saveMass() { await DB.put('masses', state.mass); }
+$('#edNome').oninput = (e) => { state.mass.name = e.target.value; saveMass(); };
+$('#edData').onchange = (e) => { state.mass.date = e.target.value; saveMass(); };
+$('#edVoltar').onclick = () => { state.mass = null; renderMasses(); show('main'); };
+$('#edTocar').onclick = () => playMass(state.mass, 'editor');
+
+function renderEditor() {
+  const m = state.mass;
+  $('#edMomentos').innerHTML = m.moments.map((mo, mi) => `
+    <div class="moment">
+      <div class="moment-h">
+        <span class="mt">${esc(mo.name)}</span>
+        <button class="btn small" data-add="${mi}">＋ Cântico</button>
+        <button class="icon-btn" data-mup="${mi}" title="Subir momento">↑</button>
+        <button class="icon-btn" data-mrm="${mi}" title="Remover momento">✕</button>
+      </div>
+      <div class="moment-items">
+        ${mo.songs.length ? mo.songs.map((sid, si) => {
+          const s = song(sid);
+          return `<div class="mitem">
+            <span class="num">${si + 1}</span>
+            <span class="t">${esc(s ? s.title : '(cântico removido)')}</span>
+            <button class="icon-btn" data-ver="${mi}:${si}">👁</button>
+            <button class="icon-btn" data-up="${mi}:${si}">↑</button>
+            <button class="icon-btn" data-dn="${mi}:${si}">↓</button>
+            <button class="icon-btn" data-rm="${mi}:${si}">✕</button></div>`;
+        }).join('') : `<div class="mempty">Nenhum cântico — toque em ＋ Cântico</div>`}
+      </div>
+    </div>`).join('');
+  const box = $('#edMomentos');
+  const pair = (v) => v.split(':').map(Number);
+  box.querySelectorAll('[data-add]').forEach(b => b.onclick = () => pickSongs(+b.dataset.add));
+  box.querySelectorAll('[data-mup]').forEach(b => b.onclick = () => {
+    const i = +b.dataset.mup; if (i > 0) { [m.moments[i - 1], m.moments[i]] = [m.moments[i], m.moments[i - 1]]; saveMass(); renderEditor(); } });
+  box.querySelectorAll('[data-mrm]').forEach(b => b.onclick = async () => {
+    const mo = m.moments[+b.dataset.mrm];
+    if (mo.songs.length && !(await confirmBox('Remover momento?', `"${mo.name}" e seus cânticos saem desta missa.`, 'Remover'))) return;
+    m.moments.splice(+b.dataset.mrm, 1); saveMass(); renderEditor(); });
+  box.querySelectorAll('[data-up]').forEach(b => b.onclick = () => {
+    const [mi, si] = pair(b.dataset.up); const a = m.moments[mi].songs;
+    if (si > 0) [a[si - 1], a[si]] = [a[si], a[si - 1]];
+    else if (mi > 0) { m.moments[mi - 1].songs.push(a.splice(si, 1)[0]); }
+    saveMass(); renderEditor(); });
+  box.querySelectorAll('[data-dn]').forEach(b => b.onclick = () => {
+    const [mi, si] = pair(b.dataset.dn); const a = m.moments[mi].songs;
+    if (si < a.length - 1) [a[si + 1], a[si]] = [a[si], a[si + 1]];
+    else if (mi < m.moments.length - 1) { m.moments[mi + 1].songs.unshift(a.splice(si, 1)[0]); }
+    saveMass(); renderEditor(); });
+  box.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => {
+    const [mi, si] = pair(b.dataset.rm); m.moments[mi].songs.splice(si, 1); saveMass(); renderEditor(); });
+  box.querySelectorAll('[data-ver]').forEach(b => b.onclick = () => {
+    const [mi, si] = pair(b.dataset.ver); const seq = massSeq(m);
+    const idx = seq.findIndex(x => x.mi === mi && x.si === si); startPlayer(seq, Math.max(0, idx), 'editor'); });
+}
+
+function pickSongs(mi) {
+  const mo = state.mass.moments[mi];
+  const sel = new Set();
+  let all = !state.cats.includes(mo.name) || !state.songs.some(s => s.cats.includes(mo.name));
+  let q = '';
+  const draw = () => {
+    const nq = norm(q);
+    const list = state.songs.filter(s => (all || s.cats.includes(mo.name)) && (!nq || norm(s.title).includes(nq)));
+    $('#pkList').innerHTML = list.length ? list.map(s => `
+      <button class="pick ${sel.has(s.id) ? 'sel' : ''}" data-id="${s.id}">
+        <span class="t">${esc(s.title)}</span>
+        ${mo.songs.includes(s.id) ? '<span class="tag">já na missa</span>' : ''}
+        <span>${sel.has(s.id) ? '✔' : ''}</span></button>`).join('')
+      : `<div class="empty">Nenhum cântico ${all ? '' : 'marcado como "' + esc(mo.name) + '"'}.</div>`;
+    $('#pkList').querySelectorAll('.pick').forEach(b => b.onclick = () => {
+      sel.has(b.dataset.id) ? sel.delete(b.dataset.id) : sel.add(b.dataset.id); draw(); });
+  };
+  modal(`${mo.name} — escolher cânticos`,
+    `<input type="search" id="pkBusca" placeholder="Buscar…" style="width:100%">
+     <label class="toggle-line"><input type="checkbox" id="pkAll" ${all ? 'checked' : ''}> Mostrar todos os cânticos (não só "${esc(mo.name)}")</label>
+     <div id="pkList" class="pick-list"></div>`,
+    [{ label: 'Cancelar' },
+     { label: 'Adicionar', cls: 'primary', onClick: () => {
+        const order = state.songs.map(s => s.id).filter(id => sel.has(id));
+        mo.songs.push(...order); saveMass(); renderEditor(); } }]);
+  $('#pkBusca').oninput = (e) => { q = e.target.value; draw(); };
+  $('#pkAll').onchange = (e) => { all = e.target.checked; draw(); };
+  draw();
+}
+
+$('#edAddMomento').onclick = () => {
+  const used = state.mass.moments.map(m => m.name);
+  const opts = state.cats.filter(c => !used.includes(c));
+  modal('Adicionar momento',
+    `<div class="pick-list">${opts.map(c => `<button class="pick" data-c="${esc(c)}"><span class="t">${esc(c)}</span></button>`).join('')}</div>
+     <div class="field" style="margin-top:12px"><label>…ou digite outro nome</label><input type="text" id="amNome" placeholder="ex.: Homenagem a Nossa Senhora"></div>`,
+    [{ label: 'Cancelar' },
+     { label: 'Adicionar', cls: 'primary', onClick: () => {
+        const n = $('#amNome').value.trim(); if (!n) return true;
+        state.mass.moments.push({ name: n, songs: [] }); saveMass(); renderEditor(); } }]);
+  $('#mCorpo').querySelectorAll('[data-c]').forEach(b => b.onclick = () => {
+    const name = b.dataset.c;
+    const pos = state.cats.indexOf(name);
+    // insere respeitando a ordem dos momentos
+    let at = state.mass.moments.findIndex(mo => state.cats.indexOf(mo.name) > pos);
+    if (at < 0) at = state.mass.moments.length;
+    state.mass.moments.splice(at, 0, { name, songs: [] }); saveMass(); renderEditor(); closeModal();
+  });
+};
+$('#edDuplicar').onclick = async () => {
+  const src = state.mass;
+  const m = { ...JSON.parse(JSON.stringify(src)), id: uid(), name: (src.name || 'Missa') + ' (cópia)', date: nextSundayISO(), createdAt: Date.now() };
+  state.masses.push(m); await DB.put('masses', m); openEditor(m); toast('Missa duplicada — ajuste o nome e a data');
+};
+$('#edExcluir').onclick = async () => {
+  if (!(await confirmBox('Excluir missa?', `"${state.mass.name || 'Missa'}" será apagada. Os cânticos continuam na biblioteca.`))) return;
+  await DB.del('masses', state.mass.id);
+  state.masses = state.masses.filter(x => x.id !== state.mass.id);
+  state.mass = null; renderMasses(); show('main');
+};
+
+// ================= MODO TOCAR =================
+function massSeq(m) {
+  const seq = [];
+  m.moments.forEach((mo, mi) => mo.songs.forEach((songId, si) => { if (song(songId)) seq.push({ songId, moment: mo.name, mi, si }); }));
+  return seq;
+}
+function playMass(m, from) {
+  const seq = massSeq(m);
+  if (!seq.length) { toast('Essa missa ainda não tem cânticos'); return; }
+  startPlayer(seq, 0, from, m.name);
+}
+function startPlayer(seq, i, from, title) {
+  state.play = { seq, i, from, title, token: 0, docs: {} };
+  $('#player').classList.toggle('noite', state.night);
+  show('player');
+  if (Bridge) { try { Bridge.setPlaying(true); } catch (e) {} }
+  renderDrawer(); loadCurrent();
+}
+function stopPlayer() {
+  if (!state.play) return;
+  Object.values(state.play.docs).forEach(p => p.then(d => d.destroy()).catch(() => {}));
+  const from = state.play.from; state.play = null;
+  $('#plPages').innerHTML = ''; $('#plDrawer').classList.remove('open');
+  if (Bridge) { try { Bridge.setPlaying(false); } catch (e) {} }
+  if (from === 'editor' && state.mass) { renderEditor(); show('editor'); } else { renderAll(); show('main'); }
+}
+function getDoc(songId) {
+  const P = state.play;
+  if (!P.docs[songId]) {
+    P.docs[songId] = DB.get('pdfs', songId).then(buf => {
+      if (!buf) throw new Error('PDF não encontrado');
+      return pdfjsLib.getDocument({ data: new Uint8Array(buf.slice(0)) }).promise;
+    });
+    P.docs[songId].catch(() => { delete P.docs[songId]; });
+  }
+  return P.docs[songId];
+}
+async function loadCurrent(scrollToEnd = false) {
+  const P = state.play; const item = P.seq[P.i]; const tok = ++P.token;
+  const s = song(item.songId);
+  $('#plMomento').textContent = item.moment || '';
+  $('#plNome').textContent = s ? s.title : '';
+  $('#plPos').textContent = P.seq.length > 1 ? `${P.i + 1}/${P.seq.length}` : '';
+  const prev = P.seq[P.i - 1], next = P.seq[P.i + 1];
+  $('#plAnt').disabled = !prev; $('#plProx').disabled = !next;
+  $('#plAntNome').textContent = prev ? song(prev.songId).title : '';
+  $('#plProxNome').textContent = next ? (next.moment && next.moment !== item.moment ? next.moment + ': ' : '') + song(next.songId).title : (P.seq.length > 1 ? 'Fim' : '');
+  $('#plDrawer').querySelectorAll('button').forEach(b => b.classList.toggle('cur', +b.dataset.i === P.i));
+
+  const pages = $('#plPages');
+  pages.style.width = (state.zoom * 100) + '%';
+  pages.innerHTML = '<div class="pl-msg">Carregando…</div>';
+  try {
+    const doc = await getDoc(item.songId);
+    if (tok !== P.token) return;
+    const cssW = $('#plScroll').clientWidth * state.zoom;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const frag = document.createDocumentFragment();
+    const canvases = [];
+    for (let n = 1; n <= doc.numPages; n++) {
+      const page = await doc.getPage(n);
+      if (tok !== P.token) return;
+      const vp1 = page.getViewport({ scale: 1 });
+      const vp = page.getViewport({ scale: (cssW * dpr) / vp1.width });
+      const c = document.createElement('canvas');
+      c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+      c.style.aspectRatio = `${vp.width} / ${vp.height}`;
+      frag.appendChild(c); canvases.push([page, c, vp]);
+    }
+    pages.innerHTML = ''; pages.appendChild(frag);
+    $('#plScroll').scrollTop = scrollToEnd ? $('#plScroll').scrollHeight : 0;
+    $('#plScroll').scrollLeft = 0;
+    for (const [page, c, vp] of canvases) {
+      if (tok !== P.token) return;
+      await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+    }
+    if (next) getDoc(next.songId).catch(() => {});   // pré-carrega o próximo
+  } catch (err) {
+    if (tok === P.token) pages.innerHTML = `<div class="pl-msg">Não foi possível abrir este PDF.<br>${esc(err.message || err)}</div>`;
+  }
+}
+function go(delta, scrollToEnd = false) {
+  const P = state.play; const j = P.i + delta;
+  if (j < 0 || j >= P.seq.length) return;
+  P.i = j; loadCurrent(scrollToEnd);
+}
+function renderDrawer() {
+  const P = state.play; let last = null;
+  $('#plDrawer').innerHTML = P.seq.map((it, i) => {
+    const h = it.moment && it.moment !== last ? `<div class="dh">${esc(it.moment)}</div>` : '';
+    last = it.moment;
+    return h + `<button data-i="${i}">${esc(song(it.songId).title)}</button>`;
+  }).join('');
+  $('#plDrawer').querySelectorAll('button').forEach(b => b.onclick = () => {
+    P.i = +b.dataset.i; $('#plDrawer').classList.remove('open'); loadCurrent(); });
+}
+$('#plSair').onclick = stopPlayer;
+$('#plAnt').onclick = () => go(-1);
+$('#plProx').onclick = () => go(1);
+$('#plLista').onclick = () => $('#plDrawer').classList.toggle('open');
+$('#plMais').onclick = () => setZoom(state.zoom + 0.25);
+$('#plMenos').onclick = () => setZoom(state.zoom - 0.25);
+$('#plNoite').onclick = () => { state.night = !state.night; $('#player').classList.toggle('noite', state.night); DB.put('meta', state.night, 'night'); };
+function setZoom(z) {
+  z = Math.max(0.5, Math.min(2.5, Math.round(z * 100) / 100));
+  if (z === state.zoom) return;
+  state.zoom = z; DB.put('meta', z, 'zoom'); toast(`Tamanho: ${Math.round(z * 100)}%`); loadCurrent();
+}
+
+// rolar página / trocar cântico (pedal Bluetooth, teclado, toques)
+function pageStep(dir) {
+  const sc = $('#plScroll'); const h = sc.clientHeight * 0.85;
+  const atEnd = sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 4;
+  const atTop = sc.scrollTop <= 2;
+  if (dir > 0) { atEnd ? go(1) : sc.scrollBy({ top: h, behavior: 'smooth' }); }
+  else { atTop ? go(-1, true) : sc.scrollBy({ top: -h, behavior: 'smooth' }); }
+}
+document.addEventListener('keydown', (e) => {
+  if (!state.play) return;
+  const fwd = ['PageDown', 'ArrowDown', 'ArrowRight', ' ', 'Enter'];
+  const back = ['PageUp', 'ArrowUp', 'ArrowLeft'];
+  if (fwd.includes(e.key)) { e.preventDefault(); pageStep(1); }
+  else if (back.includes(e.key)) { e.preventDefault(); pageStep(-1); }
+  else if (e.key === 'Escape') stopPlayer();
+});
+// deslizar para o lado = trocar de cântico
+(() => {
+  let x0, y0, t0;
+  const sc = $('#plScroll');
+  sc.addEventListener('touchstart', e => { if (e.touches.length !== 1) { x0 = null; return; } x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now(); }, { passive: true });
+  sc.addEventListener('touchend', e => {
+    if (x0 == null || !state.play) return;
+    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+    if (state.zoom <= 1 && Math.abs(dx) > 90 && Math.abs(dy) < 60 && Date.now() - t0 < 600) go(dx < 0 ? 1 : -1);
+    x0 = null;
+  }, { passive: true });
+})();
+let resizeT; window.addEventListener('resize', () => { if (state.play) { clearTimeout(resizeT); resizeT = setTimeout(() => loadCurrent(), 250); } });
+
+// botão "voltar" do Android
+window.appBack = function () {
+  if ($('#modal').classList.contains('show')) { closeModal(); return true; }
+  if ($('#plDrawer').classList.contains('open')) { $('#plDrawer').classList.remove('open'); return true; }
+  if (state.play) { stopPlayer(); return true; }
+  if ($('#editor').classList.contains('active')) { $('#edVoltar').click(); return true; }
+  return false;
+};
+$('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
+
+load().catch(err => { document.body.innerHTML = `<div class="empty">Erro ao abrir o banco de dados: ${esc(err.message || err)}</div>`; });

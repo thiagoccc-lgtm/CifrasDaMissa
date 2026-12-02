@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ícone: folha de cifra com uma nota musical e uma cruz dourada -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- folha -->
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M36,28 L64,28 L74,38 L74,80 L36,80 Z" />
+    <path android:fillColor="#E2DDD3"
+        android:pathData="M64,28 L74,38 L64,38 Z" />
+    <!-- linhas -->
+    <path android:fillColor="#D8D2C6" android:pathData="M42,46 L62,46 L62,48 L42,48 Z" />
+    <path android:fillColor="#D8D2C6" android:pathData="M42,54 L58,54 L58,56 L42,56 Z" />
+    <path android:fillColor="#D8D2C6" android:pathData="M42,62 L60,62 L60,64 L42,64 Z" />
+    <!-- nota musical -->
+    <path android:fillColor="#8A2C2C"
+        android:pathData="M60,50 L68,47 L68,66 A4,3.2 0 1,1 65.6,63.2 L65.6,52 L62.4,53.2 L62.4,70 A4,3.2 0 1,1 60,67.2 Z" />
+    <!-- cruz -->
+    <path android:fillColor="#B8862B" android:pathData="M45.5,68 L48.5,68 L48.5,71 L51.5,71 L51.5,74 L48.5,74 L48.5,78 L45.5,78 L45.5,74 L42.5,74 L42.5,71 L45.5,71 Z" />
+</vector>
