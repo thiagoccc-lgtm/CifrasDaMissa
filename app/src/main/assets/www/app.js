@@ -228,6 +228,7 @@ function renderMasses() {
   const up = state.masses.filter(m => (m.date || '') >= today).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
   const past = state.masses.filter(m => (m.date || '') < today).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   const all = [...up, ...past];
+  $('#btnLimpar').style.display = past.length ? '' : 'none';
   if (!all.length) {
     $('#listaMissas').innerHTML = `<div class="empty">Nenhuma missa montada.<br>Primeiro importe suas cifras na aba <b>Cânticos</b>,<br>depois toque em <b>＋ Nova missa</b> para montar o repertório.</div>`;
     return;
@@ -238,6 +239,7 @@ function renderMasses() {
       <div class="t">${esc(m.name || 'Missa')}</div>
       <div class="s">${massCount(m)} cântico(s)</div>
       <div class="acts">
+        <button class="icon-btn" data-a="del" title="Excluir missa">🗑</button>
         <button class="btn" data-a="edit">✎ Editar</button>
         <button class="btn primary" data-a="play">▶ Tocar</button>
       </div>
@@ -246,6 +248,7 @@ function renderMasses() {
     const m = state.masses.find(x => x.id === c.dataset.id);
     c.querySelector('[data-a=edit]').onclick = () => openEditor(m);
     c.querySelector('[data-a=play]').onclick = () => playMass(m, 'main');
+    c.querySelector('[data-a=del]').onclick = () => deleteMass(m);
   });
 }
 
@@ -322,30 +325,44 @@ function renderEditor() {
 function pickSongs(mi) {
   const mo = state.mass.moments[mi];
   const sel = new Set();
-  let all = !state.cats.includes(mo.name) || !state.songs.some(s => s.cats.includes(mo.name));
+  // pasta atual: a do próprio momento (se existir e tiver cânticos) ou "Todas"
+  let cur = state.songs.some(s => s.cats.includes(mo.name)) ? mo.name : '__all';
   let q = '';
+  const folderName = (c) => c === '__all' ? 'Todas as pastas' : c;
   const draw = () => {
     const nq = norm(q);
-    const list = state.songs.filter(s => (all || s.cats.includes(mo.name)) && (!nq || norm(s.title).includes(nq)));
-    $('#pkList').innerHTML = list.length ? list.map(s => `
+    // com busca digitada, procura em todas as pastas
+    const list = state.songs.filter(s => nq ? norm(s.title).includes(nq) : (cur === '__all' || s.cats.includes(cur)));
+    $('#pkPasta').innerHTML = nq ? `🔎 Buscando em todas as pastas` : `📁 Pasta: <b>${esc(folderName(cur))}</b>`;
+    $('#pkList').innerHTML = (list.length ? list.map(s => `
       <button class="pick ${sel.has(s.id) ? 'sel' : ''}" data-id="${s.id}">
         <span class="t">${esc(s.title)}</span>
+        ${(cur === '__all' || nq) && s.cats.length ? `<span class="tag">${esc(s.cats.join(', '))}</span>` : ''}
         ${mo.songs.includes(s.id) ? '<span class="tag">já na missa</span>' : ''}
         <span>${sel.has(s.id) ? '✔' : ''}</span></button>`).join('')
-      : `<div class="empty">Nenhum cântico ${all ? '' : 'marcado como "' + esc(mo.name) + '"'}.</div>`;
+      : `<div class="empty">Nenhum cântico nesta pasta.</div>`) +
+      `<div class="pk-outras">
+         <div class="hint">📁 Escolher de outra pasta:</div>
+         <div class="chips">${[...state.cats, '__all'].map(c => {
+            const n = c === '__all' ? state.songs.length : state.songs.filter(s => s.cats.includes(c)).length;
+            return `<button class="chip ${c === cur && !nq ? 'on' : ''}" data-f="${esc(c)}">${esc(c === '__all' ? 'Todas' : c)}<span class="n">${n}</span></button>`;
+          }).join('')}</div>
+       </div>`;
+    $('#pkSel').textContent = sel.size ? `${sel.size} selecionado(s) — você pode trocar de pasta e continuar marcando` : '';
     $('#pkList').querySelectorAll('.pick').forEach(b => b.onclick = () => {
       sel.has(b.dataset.id) ? sel.delete(b.dataset.id) : sel.add(b.dataset.id); draw(); });
+    $('#pkList').querySelectorAll('[data-f]').forEach(b => b.onclick = () => {
+      cur = b.dataset.f; q = ''; $('#pkBusca').value = ''; draw(); $('#mCorpo').scrollTop = 0; });
   };
   modal(`${mo.name} — escolher cânticos`,
-    `<input type="search" id="pkBusca" placeholder="Buscar…" style="width:100%">
-     <label class="toggle-line"><input type="checkbox" id="pkAll" ${all ? 'checked' : ''}> Mostrar todos os cânticos (não só "${esc(mo.name)}")</label>
+    `<input type="search" id="pkBusca" placeholder="Buscar em todas as pastas…" style="width:100%">
+     <div class="pk-pasta" id="pkPasta"></div>
+     <div class="hint" id="pkSel"></div>
      <div id="pkList" class="pick-list"></div>`,
     [{ label: 'Cancelar' },
      { label: 'Adicionar', cls: 'primary', onClick: () => {
-        const order = state.songs.map(s => s.id).filter(id => sel.has(id));
-        mo.songs.push(...order); saveMass(); renderEditor(); } }]);
+        mo.songs.push(...sel); saveMass(); renderEditor(); } }]);   // na ordem em que foram tocados
   $('#pkBusca').oninput = (e) => { q = e.target.value; draw(); };
-  $('#pkAll').onchange = (e) => { all = e.target.checked; draw(); };
   draw();
 }
 
@@ -373,11 +390,27 @@ $('#edDuplicar').onclick = async () => {
   const m = { ...JSON.parse(JSON.stringify(src)), id: uid(), name: (src.name || 'Missa') + ' (cópia)', date: nextSundayISO(), createdAt: Date.now() };
   state.masses.push(m); await DB.put('masses', m); openEditor(m); toast('Missa duplicada — ajuste o nome e a data');
 };
-$('#edExcluir').onclick = async () => {
-  if (!(await confirmBox('Excluir missa?', `"${state.mass.name || 'Missa'}" será apagada. Os cânticos continuam na biblioteca.`))) return;
-  await DB.del('masses', state.mass.id);
-  state.masses = state.masses.filter(x => x.id !== state.mass.id);
-  state.mass = null; renderMasses(); show('main');
+async function deleteMass(m) {
+  const quando = m.date ? ` (${fmtDate(m.date)})` : '';
+  if (!(await confirmBox('Excluir missa?', `"${m.name || 'Missa'}"${quando} será apagada. Os cânticos continuam na biblioteca.`))) return false;
+  await DB.del('masses', m.id);
+  state.masses = state.masses.filter(x => x.id !== m.id);
+  renderMasses(); toast('Missa excluída');
+  return true;
+}
+async function deleteFromEditor() {
+  if (await deleteMass(state.mass)) { state.mass = null; show('main'); }
+}
+$('#edExcluir').onclick = deleteFromEditor;
+$('#edExcluirTopo').onclick = deleteFromEditor;
+$('#btnLimpar').onclick = async () => {
+  const today = todayISO();
+  const past = state.masses.filter(m => (m.date || '') < today);
+  if (!past.length) return;
+  if (!(await confirmBox('Limpar histórico?', `${past.length} missa(s) com data anterior a hoje serão apagadas. Os cânticos continuam na biblioteca.`, 'Limpar'))) return;
+  for (const m of past) await DB.del('masses', m.id);
+  state.masses = state.masses.filter(m => !past.includes(m));
+  renderMasses(); toast(`${past.length} missa(s) apagada(s)`);
 };
 
 // ================= MODO TOCAR =================
