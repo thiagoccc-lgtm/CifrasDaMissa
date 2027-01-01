@@ -151,3 +151,27 @@ input[type=text], input[type=search], input[type=date] {
 .credits { text-align: center; color: var(--muted); font-size: 14px; margin-top: 40px; padding-top: 24px; border-top: 1px solid var(--line); }
 .credits img { width: 220px; max-width: 60%; opacity: .85; display: block; margin: 0 auto 10px; }
 .card .acts .icon-btn { flex: none; }
+
+/* ---------- tela inicial ---------- */
+#home { align-items: center; justify-content: center; overflow-y: auto; }
+.home-wrap { width: 100%; max-width: 860px; padding: 30px 20px; text-align: center; }
+.home-title { color: var(--ink); font-size: 26px; margin: 0 0 26px; }
+.home-opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; }
+.home-opt { border: 2px solid var(--line); background: var(--card); border-radius: 20px; padding: 34px 20px; display: flex; flex-direction: column;
+  align-items: center; gap: 10px; min-height: 240px; justify-content: center; }
+.home-opt:active { transform: scale(.98); }
+.home-opt img { height: 90px; }
+.home-opt .ho-icon { font-size: 70px; line-height: 90px; }
+.home-opt .ho-t { font-size: 22px; font-weight: 700; color: var(--accent); }
+.home-opt.pop { border-color: #d7cfe6; }
+.home-opt.pop .ho-t { color: #4b3a8c; }
+.home-opt .ho-s { font-size: 14px; color: var(--muted); }
+.home-credit { margin-top: 34px; color: var(--muted); font-size: 14px; }
+.brand-icon { font-size: 34px; }
+#btnTrocar { color: var(--accent); font-size: 24px; }
+body.pop .only-cat { display: none; }
+body.pop { --accent: #4b3a8c; --accent-soft: #ece8f6; --accent-2: #c0892b; }
+.row .artist { font-size: 14px; color: var(--muted); margin-top: 2px; }
+.pick small.artist { color: var(--muted); font-weight: 400; }
+.groupby { display: flex; gap: 6px; width: 100%; margin-bottom: 4px; }
+.groupby .chip { font-weight: 600; }

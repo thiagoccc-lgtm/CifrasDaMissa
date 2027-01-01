@@ -9,11 +9,33 @@
 <body>
 
 <!-- ===================== TELA PRINCIPAL ===================== -->
-<div id="main" class="screen active">
+<!-- ===================== TELA INICIAL ===================== -->
+<div id="home" class="screen active">
+  <div class="home-wrap">
+    <h1 class="home-title">O que vamos tocar hoje?</h1>
+    <div class="home-opts">
+      <button class="home-opt cat" id="homeCat">
+        <img src="igreja.png" alt="">
+        <span class="ho-t">Músicas Católicas</span>
+        <span class="ho-s">Cifras da Missa · Paróquia São Sebastião</span>
+      </button>
+      <button class="home-opt pop" id="homePop">
+        <span class="ho-icon">🎵</span>
+        <span class="ho-t">Outras Músicas</span>
+        <span class="ho-s">Organizadas por gênero e artista</span>
+      </button>
+    </div>
+    <div class="home-credit">Desenvolvido por <b>Thiago Castro Correa</b></div>
+  </div>
+</div>
+
+<div id="main" class="screen">
   <header class="topbar">
     <div class="brand">
-      <img src="igreja.png" alt="">
-      <div><h1>Cifras da Missa</h1><div class="sub">Paróquia São Sebastião</div></div>
+      <button class="icon-btn" id="btnTrocar" title="Voltar ao início">⌂</button>
+      <img src="igreja.png" alt="" id="brandImg">
+      <span id="brandIcon" class="brand-icon" style="display:none">🎵</span>
+      <div><h1 id="brandTitle">Cifras da Missa</h1><div class="sub" id="brandSub">Paróquia São Sebastião</div></div>
     </div>
     <nav class="tabs">
       <button class="tab active" data-tab="missas">Missas</button>
@@ -29,7 +51,7 @@
     </div>
     <div id="listaMissas" class="cards"></div>
     <footer class="credits">
-      <img src="logo-paroquia.png" alt="Paróquia São Sebastião – Palhoça/SC">
+      <img src="logo-paroquia.png" alt="Paróquia São Sebastião – Palhoça/SC" class="only-cat">
       <div>Desenvolvido por <b>Thiago Castro Correa</b></div>
     </footer>
   </section>
