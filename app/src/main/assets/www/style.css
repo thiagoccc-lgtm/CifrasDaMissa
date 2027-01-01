@@ -175,3 +175,13 @@ body.pop { --accent: #4b3a8c; --accent-soft: #ece8f6; --accent-2: #c0892b; }
 .pick small.artist { color: var(--muted); font-weight: 400; }
 .groupby { display: flex; gap: 6px; width: 100%; margin-bottom: 4px; }
 .groupby .chip { font-weight: 600; }
+
+/* ---------- cifra em texto ---------- */
+.pl-tom { display: inline-flex; gap: 4px; align-items: center; margin-right: 6px; }
+.pl-tom .tomval { min-width: 110px; font-size: 14px; color: var(--accent-2); }
+pre.cifra { margin: 0; padding: 18px 20px 80px; font-family: "Roboto Mono", "Courier New", monospace; line-height: 1.45;
+  white-space: pre; color: #111; background: #fff; }
+pre.cifra b.ch { color: #b3261e; font-weight: 700; }
+#player.noite pre.cifra { background: #000; color: #eee; }
+#player.noite pre.cifra b.ch { color: #ffb347; }
+.tag.txt { background: #e6f0e6; color: #2e6b2e; font-size: 11px; vertical-align: middle; }

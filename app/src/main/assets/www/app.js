@@ -39,8 +39,14 @@ function toast(msg) {
 function song(id) { return state.songs.find(s => s.id === id); }
 function sortByTitle(a, b) { return a.title.localeCompare(b.title, 'pt-BR', { sensitivity: 'base' }); }
 function norm(s) { return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); }
+function isTxtFile(f) { return /\.txt$/i.test(f.name) || f.type === 'text/plain'; }
+async function readTxt(f) {
+  const buf = await f.arrayBuffer();
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf).replace(/^\uFEFF/, ''); }
+  catch (e) { return new TextDecoder('windows-1252').decode(buf); }   // arquivos antigos do Windows
+}
 function titleFromFile(name) {
-  return name.replace(/\.pdf$/i, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return name.replace(/\.(pdf|txt)$/i, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 function todayISO() { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); }
 function nextSundayISO() {
@@ -172,14 +178,14 @@ function filteredSongs() {
 function renderSongs() {
   const list = filteredSongs();
   if (!state.songs.length) {
-    $('#listaCanticos').innerHTML = `<div class="empty">Nenhum${isPop() ? 'a' : ''} ${L.item} ainda.<br>Toque em <b>＋ Importar PDFs</b> e escolha as cifras do seu tablet.<br>Você pode selecionar vários arquivos de uma vez.</div>`;
+    $('#listaCanticos').innerHTML = `<div class="empty">Nenhum${isPop() ? 'a' : ''} ${L.item} ainda.<br>Toque em <b>＋ Importar cifras</b> e escolha os arquivos PDF ou TXT do seu tablet.<br>Você pode selecionar vários arquivos de uma vez.</div>`;
     return;
   }
   if (!list.length) { $('#listaCanticos').innerHTML = `<div class="empty">Nada encontrado.</div>`; return; }
   $('#listaCanticos').innerHTML = list.map(s => `
     <div class="row" data-id="${s.id}">
       <div class="info">
-        <div class="t">${esc(s.title)}</div>
+        <div class="t">${esc(s.title)}${s.type === 'txt' ? ' <span class="tag txt">TXT</span>' : ''}</div>
         ${s.artist ? `<div class="artist">${esc(s.artist)}</div>` : ''}
         <div class="tags">${s.cats.length ? s.cats.map(c => `<span class="tag">${esc(c)}</span>`).join('') : `<span class="tag none">${L.none}</span>`}</div>
       </div>
@@ -198,7 +204,7 @@ $('#busca').oninput = (e) => { state.search = e.target.value; renderSongs(); };
 // ----- importar -----
 $('#btnImportar').onclick = () => $('#fileInput').click();
 $('#fileInput').onchange = async (e) => {
-  const files = [...e.target.files].filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
+  const files = [...e.target.files].filter(f => /\.(pdf|txt)$/i.test(f.name) || f.type === 'application/pdf' || f.type === 'text/plain');
   e.target.value = '';
   if (!files.length) return;
   const byArtist = isPop() && state.groupBy === 'artist';
@@ -227,8 +233,9 @@ $('#fileInput').onchange = async (e) => {
             const i = title.indexOf(' - '); artist = title.slice(0, i).trim(); title = title.slice(i + 3).trim();
           }
           if (state.songs.some(s => s.title === title && s.size === f.size)) { skipped++; continue; }
-          const buf = await f.arrayBuffer();
-          const s = { id: uid(), title, cats: cats.slice(), size: f.size, createdAt: Date.now(), lib: state.lib };
+          const txt = isTxtFile(f);
+          const buf = txt ? await readTxt(f) : await f.arrayBuffer();
+          const s = { id: uid(), title, cats: cats.slice(), size: f.size, createdAt: Date.now(), lib: state.lib, type: txt ? 'txt' : 'pdf' };
           if (isPop()) s.artist = artist;
           await DB.put('pdfs', buf, s.id);
           await DB.put('songs', s);
@@ -535,7 +542,56 @@ function getDoc(songId) {
   }
   return P.docs[songId];
 }
-async function loadCurrent(scrollToEnd = false) {
+// ---------- cifras em texto + transposição ----------
+const NOTES_S = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const NOTES_B = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+const NOTE_IDX = { C: 0, 'C#': 1, Db: 1, D: 2, 'D#': 3, Eb: 3, E: 4, Fb: 4, 'E#': 5, F: 5, 'F#': 6, Gb: 6, G: 7, 'G#': 8, Ab: 8, A: 9, 'A#': 10, Bb: 10, B: 11, Cb: 11, 'B#': 0 };
+const CHORD_RE = /^([A-G][#b]?)((?:m|maj|min|dim|aug|sus|add|M|º|°|\+|-)?[0-9]*(?:\([^)]*\))?(?:[a-zM0-9#b+º°-]*)?)(?:\/([A-G][#b]?))?$/;
+function isChord(tok) { return CHORD_RE.test(tok); }
+function transNote(n, st) {
+  const i = NOTE_IDX[n]; if (i === undefined) return n;
+  const j = ((i + st) % 12 + 12) % 12;
+  return (n.includes('b') ? NOTES_B : NOTES_S)[j];
+}
+function transChord(tok, st) {
+  if (!st) return tok;
+  const m = tok.match(CHORD_RE); if (!m) return tok;
+  return transNote(m[1], st) + m[2] + (m[3] ? '/' + transNote(m[3], st) : '');
+}
+function isChordLine(line) {
+  const toks = line.trim().split(/\s+/).filter(t => t && !/^[|\-–—.:()x0-9]+$/i.test(t) && !/^\(?\d+x\)?$/i.test(t));
+  return toks.length > 0 && toks.filter(isChord).length / toks.length >= 0.75;
+}
+function renderChordLine(line, st) {
+  // mantém cada acorde na mesma coluna em que estava (se o nome crescer, empurra só o necessário)
+  let html = '', col = 0;
+  line.replace(/\S+/g, (tok, pos) => {
+    const pad = Math.max(pos - col, col ? 1 : 0);
+    html += ' '.repeat(pad); col += pad;
+    if (isChord(tok)) { const t = transChord(tok, st); html += `<b class="ch">${esc(t)}</b>`; col += t.length; }
+    else { html += esc(tok); col += tok.length; }
+    return tok;
+  });
+  return html;
+}
+function renderTxt(text, st) {
+  return text.replace(/\r\n?/g, '\n').split('\n').map(line => {
+    const tom = line.match(/^(\s*tom\s*:\s*)([A-G][#b]?)(m?)(.*)$/i);   // linha "Tom: G"
+    if (tom) return esc(tom[1]) + `<b class="ch">${esc(transNote(tom[2].toUpperCase()[0] + tom[2].slice(1), st) + tom[3])}</b>` + esc(tom[4]);
+    if (isChordLine(line)) return renderChordLine(line, st);
+    // acordes entre colchetes no meio da letra: [C]Letra
+    return esc(line).replace(/\[([A-G][^\]\s]{0,10})\]/g, (m0, c) => isChord(c) ? `<b class="ch">[${esc(transChord(c, st))}]</b>` : m0);
+  }).join('\n');
+}
+function keyName(st) { return st === 0 ? 'Tom original' : (st > 0 ? '+' : '') + st; }
+async function setTranspose(delta) {
+  const P = state.play; if (!P) return;
+  const s = song(P.seq[P.i].songId); if (!s || s.type !== 'txt') return;
+  let t = (s.transpose || 0) + delta; if (t > 11) t -= 12; if (t < -11) t += 12;
+  s.transpose = delta === 0 ? 0 : t; await DB.put('songs', s); loadCurrent(false, true);
+}
+
+async function loadCurrent(scrollToEnd = false, keepScroll = false) {
   const P = state.play; const item = P.seq[P.i]; const tok = ++P.token;
   const s = song(item.songId);
   $('#plMomento').textContent = isPop() ? (s && s.artist || '') : (item.moment || '');
@@ -548,6 +604,19 @@ async function loadCurrent(scrollToEnd = false) {
   $('#plDrawer').querySelectorAll('button').forEach(b => b.classList.toggle('cur', +b.dataset.i === P.i));
 
   const pages = $('#plPages');
+  const isTxt = s && s.type === 'txt';
+  $('#plTom').style.display = isTxt ? '' : 'none';
+  if (isTxt) {
+    const st = s.transpose || 0;
+    $('#plTomVal').textContent = keyName(st);
+    const keep = $('#plScroll').scrollTop;
+    const text = await DB.get('pdfs', item.songId);
+    if (tok !== P.token) return;
+    pages.style.width = '100%';
+    pages.innerHTML = `<pre class="cifra" style="font-size:${Math.round(18 * state.zoom)}px">${renderTxt(text || '', st)}</pre>`;
+    $('#plScroll').scrollTop = keepScroll ? keep : (scrollToEnd ? $('#plScroll').scrollHeight : 0);
+    return;
+  }
   pages.style.width = (state.zoom * 100) + '%';
   pages.innerHTML = '<div class="pl-msg">Carregando…</div>';
   try {
@@ -574,7 +643,7 @@ async function loadCurrent(scrollToEnd = false) {
       if (tok !== P.token) return;
       await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
     }
-    if (next) getDoc(next.songId).catch(() => {});   // pré-carrega o próximo
+    if (next && song(next.songId).type !== 'txt') getDoc(next.songId).catch(() => {});   // pré-carrega o próximo
   } catch (err) {
     if (tok === P.token) pages.innerHTML = `<div class="pl-msg">Não foi possível abrir este PDF.<br>${esc(err.message || err)}</div>`;
   }
@@ -598,6 +667,9 @@ $('#plSair').onclick = stopPlayer;
 $('#plAnt').onclick = () => go(-1);
 $('#plProx').onclick = () => go(1);
 $('#plLista').onclick = () => $('#plDrawer').classList.toggle('open');
+$('#plTomMenos').onclick = () => setTranspose(-1);
+$('#plTomMais').onclick = () => setTranspose(1);
+$('#plTomVal').onclick = () => setTranspose(0);
 $('#plMais').onclick = () => setZoom(state.zoom + 0.25);
 $('#plMenos').onclick = () => setZoom(state.zoom - 0.25);
 $('#plNoite').onclick = () => { state.night = !state.night; $('#player').classList.toggle('noite', state.night); DB.put('meta', state.night, 'night'); };

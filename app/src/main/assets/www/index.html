@@ -60,9 +60,9 @@
   <section id="tab-canticos" class="tabpane">
     <div class="toolbar">
       <input type="search" id="busca" placeholder="Buscar cântico…">
-      <button class="btn primary" id="btnImportar">＋ Importar PDFs</button>
+      <button class="btn primary" id="btnImportar">＋ Importar cifras</button>
       <button class="btn" id="btnCategorias" title="Editar momentos">⚙ Momentos</button>
-      <input type="file" id="fileInput" accept="application/pdf,.pdf" multiple hidden>
+      <input type="file" id="fileInput" accept="application/pdf,.pdf,text/plain,.txt" multiple hidden>
     </div>
     <div id="chips" class="chips"></div>
     <div id="listaCanticos" class="list"></div>
@@ -99,6 +99,11 @@
       <span id="plNome"></span>
     </div>
     <span id="plPos" class="pl-pos"></span>
+    <span id="plTom" class="pl-tom" style="display:none">
+      <button class="pl-btn" id="plTomMenos" title="Descer meio tom">♭ −</button>
+      <button class="pl-btn tomval" id="plTomVal" title="Voltar ao tom original">Tom original</button>
+      <button class="pl-btn" id="plTomMais" title="Subir meio tom">♯ +</button>
+    </span>
     <button class="pl-btn" id="plMenos">A−</button>
     <button class="pl-btn" id="plMais">A+</button>
     <button class="pl-btn" id="plNoite" title="Modo noturno">🌙</button>
