@@ -71,7 +71,7 @@ class MainActivity : ComponentActivity() {
                 fileCallback?.onReceiveValue(null)
                 fileCallback = callback
                 return try {
-                    pickPdfs.launch(arrayOf("application/pdf"))
+                    pickPdfs.launch(arrayOf("application/pdf", "text/plain"))
                     true
                 } catch (e: Exception) {
                     fileCallback = null
